@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>日程</title>
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <nav>
+    <a href="../index.html">🍅 番茄钟</a> 
+    <a href="schedule.html">📅 日程</a> 
+    <a href="memo.html">📝 备忘录</a>
+  </nav>
+
+  <div class="layout layout-schedule">
+    <div class="col-main schedule-main">
+      <button id="btnClear">结束专注（清除当前任务）</button>
+      <h1>期末日程</h1>
+      <div id="matrix" style="position:relative;width:320px;height:320px;border:1px solid #999;margin:10px 0;">
+        <span style="position:absolute;bottom:-20px;right:0;">紧急 →</span>
+        <span style="position:absolute;top:0;left:-22px;writing-mode:vertical-rl;">重要 →</span>
+      
+        <!-- 十字中线：把区域切成四象限（虚线，不挡点） -->
+      <div style="position:absolute;left:50%;top:0;bottom:0;width:0;border-left:1px dashed #bbb;"></div>
+      <div style="position:absolute;top:50%;left:0;right:0;height:0;border-top:1px dashed #bbb;"></div>    
+      <div id="dotTip" style="display:none;position:absolute;background:#333;color:#fff;padding:3px 8px;border-radius:6px;font-size:12px;pointer-events:none;z-index:10;"></div>
+      </div>
+      <div id="matrixLegend">
+        <span style="color:#e74c3c">●</span> 立即做（重要且紧急）
+        <span style="color:#e67e22">●</span> 计划做（重要不紧急）
+        <span style="color:#f1c40f">●</span> 速做（紧急不重要）
+        <span style="color:#95a5a6">●</span> 缓做（都不占）
+      </div>
+    </div>
+    <div class="col-side">
+      <input id="taskInput" placeholder="输入任务，如：高数第二章复习">
+      <button id="btnAdd">添加</button>
+      
+      <div id="matrixDetail" style="margin:25px 0;border:1px dashed #aaa;padding:8px;">
+      （点击坐标系中的点查看任务详情）
+      </div>
+      <!-- 未设置优先级的任务 -->
+      <h3>未设置优先级</h3>
+      <ul id="plainList"></ul>
+      <!-- 统计行（保留原有内容，id 不变） -->
+      <p id="taskStats"></p >
+      <!-- 优先级设置面板：点"设优先级/修改优先级"时显示 -->
+      <div id="priorityPanel" style="display:none;border:1px solid #999;padding:10px;margin:10px 0;">
+        <p>设置优先级：<b id="ppTitle"></b></p >
+        <label>重要：<span id="ppImpVal">5</span></label>
+        <input id="ppImp" type="range" min="1" max="10" value="5" style="width:200px;"><br>
+        <label>紧急：<span id="ppUrgVal">5</span></label>
+        <input id="ppUrg" type="range" min="1" max="10" value="5" style="width:200px;"><br>
+        <button id="ppSave">保存</button>
+        <button id="ppCancel">取消</button>
+      </div>
+      <a href="../index.html" class="cta-btn">设好了？去专注 →</a>
+
+    </div>
+  </div>
+
+  
+
+   
+  
+
+    
+
+  <script src="../js/storage.js"></script>
+  <script>
+    // 任务列表也存 localStorage，key 用 schedule.tasks（数组）
+    // 读取任务列表：旧数据是纯字符串数组，自动迁移为对象格式
+    let tasks = readJSON('schedule.tasks', []).map(function (t) {
+      return (typeof t === 'string')
+        ? { title: t, important: null, urgent: null, done: false }
+        : t;
+    });
+
+    function render() {
+      const matrix = document.getElementById('matrix');
+      const plain = document.getElementById('plainList');
+      // 清掉旧点（保留坐标轴和两个轴标签：跳过非 .dot 的元素）
+      matrix.querySelectorAll('.dot').forEach(function (d) { d.remove(); });
+      plain.innerHTML = '';
+
+      tasks.forEach(function (t, i) {
+        if (t.important === null || t.urgent === null) {
+          // ===== 未设置：放列表栏目 =====
+          const li = document.createElement('li');
+          const span = document.createElement('span');
+          span.textContent = t.title + ' ';
+          if (t.done) span.style.textDecoration = 'line-through';
+          const setBtn = document.createElement('button');
+          setBtn.textContent = '设优先级';
+          setBtn.onclick = function () { askPriority(t); };
+          const startBtn = document.createElement('button');
+          startBtn.textContent = '开始专注';
+          startBtn.onclick = function () { setCurrentTask(t.title); };
+          const delBtn = document.createElement('button');
+          delBtn.textContent = '删除';
+          delBtn.onclick = function () {
+            var current = getCurrentTaskRaw();
+            if (current && current.title === t.title) clearCurrentTask();
+            tasks.splice(i, 1);
+            writeJSON('schedule.tasks', tasks);
+            render();
+          };
+          li.appendChild(span); li.appendChild(setBtn);
+          li.appendChild(startBtn); li.appendChild(delBtn);
+          plain.appendChild(li);
+        } else {
+          // ===== 已设置：画到坐标系上 =====
+          const dot = document.createElement('div');
+          dot.className = 'dot';
+          dot.textContent = '●';
+          dot.style.position = 'absolute';
+          dot.style.left = ((t.urgent - 1) / 9 * 95) + '%';
+          dot.style.bottom = ((t.important - 1) / 9 * 95) + '%';
+          dot.style.cursor = 'pointer';
+          // 象限分色（5.5 为分界）
+          if (t.important >= 6 && t.urgent >= 6)      dot.style.color = '#e74c3c';
+          else if (t.important >= 6)                  dot.style.color = '#e67e22';
+          else if (t.urgent >= 6)                     dot.style.color = '#f1c40f';
+          else                                        dot.style.color = '#95a5a6';
+          // 自定义悬停气泡
+          dot.addEventListener('mouseenter', function () {
+            var tip = document.getElementById('dotTip');
+            tip.textContent = t.title;
+            tip.style.display = 'block';
+            var rect = dot.getBoundingClientRect();
+            var mrect = document.getElementById('matrix').getBoundingClientRect();
+            tip.style.left = (rect.left - mrect.left) + 'px';
+            tip.style.top = (rect.top - mrect.top - 28) + 'px';
+          });
+          dot.addEventListener('mouseleave', function () {
+            document.getElementById('dotTip').style.display = 'none';
+          });
+          dot.onclick = function () { showDetail(t, i); };
+          matrix.appendChild(dot);
+        }
+      });
+
+      // 统计（沿用）
+      var doneCount = tasks.filter(function (t) { return t.done; }).length;
+      var daily = readJSON('pomo.daily', { count: 0 });
+      document.getElementById('taskStats').textContent =
+        '今日完成 ' + doneCount + '/' + tasks.length + ' 项 · 番茄 ' + (daily.count || 0) + ' 个';
+    }
+
+    // ===== 优先级设置面板（滑轨版，替代 prompt 弹窗）=====
+    var ppEditing = null;   // 正在编辑的任务对象
+
+    /** 打开面板：t 为要设置的任务 */
+    function askPriority(t) {
+      ppEditing = t;
+      document.getElementById('ppTitle').textContent = t.title;
+      // 回显已有值（修改场景），没有则默认 5
+      var imp = t.important || 5;
+      var urg = t.urgent || 5;
+      document.getElementById('ppImp').value = imp;
+      document.getElementById('ppUrg').value = urg;
+      document.getElementById('ppImpVal').textContent = imp;
+      document.getElementById('ppUrgVal').textContent = urg;
+      document.getElementById('priorityPanel').style.display = 'block';
+    }
+
+    // 滑轨拖动时实时显示数值
+    document.getElementById('ppImp').addEventListener('input', function () {
+      document.getElementById('ppImpVal').textContent = this.value;
+    });
+    document.getElementById('ppUrg').addEventListener('input', function () {
+      document.getElementById('ppUrgVal').textContent = this.value;
+    });
+
+    // 保存
+    document.getElementById('ppSave').onclick = function () {
+      if (!ppEditing) return;
+      ppEditing.important = Number(document.getElementById('ppImp').value);
+      ppEditing.urgent = Number(document.getElementById('ppUrg').value);
+      writeJSON('schedule.tasks', tasks);
+      document.getElementById('priorityPanel').style.display = 'none';
+      ppEditing = null;
+      render();
+    };
+
+    // 取消
+    document.getElementById('ppCancel').onclick = function () {
+      document.getElementById('priorityPanel').style.display = 'none';
+      ppEditing = null;
+    };
+
+    /** 点击坐标点：详情区展开 */
+    function showDetail(t, i) {
+      const box = document.getElementById('matrixDetail');
+      box.innerHTML = '';
+      const p = document.createElement('p');
+      p.innerHTML = '<b>' + t.title + '</b> ｜ 重要 ' + t.important + ' ｜ 紧急 ' + t.urgent;
+      const startBtn = document.createElement('button');
+      startBtn.textContent = '开始专注';
+      startBtn.onclick = function () { setCurrentTask(t.title); };
+      const editBtn = document.createElement('button');
+      editBtn.textContent = '修改优先级';
+      editBtn.onclick = function () { askPriority(t); };
+      const chk = document.createElement('input');
+      chk.type = 'checkbox'; chk.checked = !!t.done;
+      chk.onchange = function () { t.done = chk.checked; writeJSON('schedule.tasks', tasks); render(); };
+      const delBtn = document.createElement('button');
+      delBtn.textContent = '删除';
+      delBtn.onclick = function () {
+        var current = getCurrentTaskRaw();
+        if (current && current.title === t.title) clearCurrentTask();
+        tasks.splice(i, 1);
+        writeJSON('schedule.tasks', tasks);
+        render();
+        box.innerHTML = '（点击坐标系中的点查看任务详情）';
+      };
+      box.appendChild(p); box.appendChild(chk);
+      box.appendChild(startBtn); box.appendChild(editBtn); box.appendChild(delBtn);
+    }
+
+    document.getElementById('btnAdd').onclick = function () {
+      const input = document.getElementById('taskInput');
+      if (!input.value.trim()) return;
+      tasks.push({ title: input.value.trim(), important: null, urgent: null, done: false });
+      writeJSON('schedule.tasks', tasks);
+      input.value = '';
+      render();
+    };
+    document.getElementById('btnClear').onclick = function () {
+      clearCurrentTask();
+      alert('已清除当前任务');
+   };
+
+    render();
+  </script>
+</body>
+</html>

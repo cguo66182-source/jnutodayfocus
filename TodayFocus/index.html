@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>番茄钟</title>
+  <!-- 样式由组长统一负责，这里先留空或引入 ../css/xxx.css -->
+   <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <nav>
+    <a href="index.html">🍅 番茄钟</a> 
+    <a href="pages/schedule.html">📅 日程</a> 
+    <a href="pages/memo.html">📝 备忘录</a>
+  </nav>
+
+<div class="layout">
+  <div class="col-main">
+      <!-- 当前任务与状态显示 -->
+      <h1 id="taskTitle">未选择任务</h1>
+
+      <!-- 当前任务（小字，大标题已有 taskTitle，这里显示状态行） -->
+      <p>当前任务：<span id="currentTaskLabel">未选择任务</span></p >
+
+      <!-- 今日统计 -->
+      <p>今日已完成专注：<span id="dailyCount">0</span> 轮</p >
+
+      <!-- 倒计时显示（剩余毫秒会在 renderPomodoro 里格式化成 mm:ss） -->
+      <div id="time">25:00</div>
+
+      <!-- 控制按钮 -->
+      <button id="btnStart">开始</button>
+      <button id="btnPause">暂停 / 继续</button>
+      <button id="btnReset">重置</button>
+
+      <!-- 完成轮数显示 -->
+      <p>已完成专注：<span id="count">0</span> 轮</p>
+    </div>
+
+   <div class="col-side">
+      <!-- ===== 桌面便利贴（备忘录功能并入番茄钟页）===== -->
+      <section id="sticky-board">
+        <h2>📝 快速备忘</h2>
+        <input id="quickMemo" placeholder="想到什么就写，回车保存">
+        <input id="memoSearch" placeholder="搜索备忘…">
+        <div id="stickyList"></div>
+
+        <details id="trash-bin">
+          <summary>🗑 回收箱（<span id="trashCount">0</span>）</summary>
+          <button id="btnEmpty">清空回收箱</button>
+          <ul id="trashList"></ul>
+        </details>
+      </section>
+
+      <!-- ===== 设置面板 ===== -->
+      <details id="settings">
+        <summary>⚙️ 设置</summary>
+        <!-- 原来 settings div 里面的所有内容原样放这里 -->
+        <label>专注时长（分钟）：<input id="cfgFocus" type="number" min="1" value="25"></label><br>
+        <label>短休时长（分钟）：<input id="cfgShort" type="number" min="1" value="5"></label><br>
+        <label>长休时长（分钟）：<input id="cfgLong" type="number" min="1" value="15"></label><br>
+        <label><input id="cfgAuto" type="checkbox" checked> 休息结束自动开始下一轮</label><br>
+        <button id="btnSaveCfg">保存设置</button>
+        <span id="cfgMsg"></span>
+      </details>
+
+      <!-- ===== 数据管理（策划案要求：数据只存本机，提供导出备份）===== -->
+      <details id="data-panel">
+        <h3>🗓 专注热力图（近 15 周）</h3>
+        <div id="heatmap" style="display:grid;grid-template-rows:repeat(7,12px);grid-auto-flow:column;gap:2px;width:max-content;"></div>
+        <p>颜色越深 = 当天番茄越多 · <button id="btnHeatPng">保存为图片（PNG）</button></p>
+      
+      <summary>💾 数据管理</summary>
+        <p>数据只保存在当前浏览器。换设备或清缓存前，建议先导出备份。</p>
+        <button id="btnExport">导出数据（JSON）</button>
+        <button id="btnImport">导入数据</button>
+        <input id="importFile" type="file" accept=".json" style="display:none;">
+        <button id="btnWipe">清空全部数据</button>
+        <p id="dataMsg"></p>
+      </details>
+    </div>
+</div>
+  
+  <script src="js/storage.js"></script>
+  <!-- 相对路径：从 pages/ 出发，向上一级再进 js/ -->
+  <script src="js/pomodoro.js"></script>
+  
+  <script>
+    // ===== 设置面板逻辑 =====
+// 页面加载时：从 localStorage 读已保存的设置，回填到输入框（刷新后设置保留的另一半）
+  (function loadSettings() {
+    var cfg = readJSON ? readJSON('pomo.config', {}) : {};  // storage.js 已加载时用它
+    if (cfg.focusMin) document.getElementById('cfgFocus').value = cfg.focusMin;
+    if (cfg.shortMin) document.getElementById('cfgShort').value = cfg.shortMin;
+    if (cfg.longMin) document.getElementById('cfgLong').value = cfg.longMin;
+    if (cfg.autoNext !== undefined) document.getElementById('cfgAuto').checked = cfg.autoNext;
+    // 注意：故意不回填 focusSec/shortSec 秒级覆盖项——那是测试专用的，面板只管分钟
+  })();
+
+// 保存按钮：调用番茄钟暴露的 setConfig()，它会自动写入 pomo.config
+document.getElementById('btnSaveCfg').onclick = function () {
+  setConfig({
+    focusMin: Number(document.getElementById('cfgFocus').value) || 25,
+    shortMin: Number(document.getElementById('cfgShort').value) || 5,
+    longMin: Number(document.getElementById('cfgLong').value) || 15,
+    autoNext: document.getElementById('cfgAuto').checked
+  });
+  document.getElementById('cfgMsg').textContent = '已保存 ✔';
+  setTimeout(function () { document.getElementById('cfgMsg').textContent = ''; }, 2000);
+  // 如果当前是 idle 状态，顺手刷新一下主显示
+  if (getState().status === 'idle') {
+    document.getElementById('time').textContent =
+      formatMs((Number(document.getElementById('cfgFocus').value) || 25) * 60 * 1000);
+  }
+};
+</script>
+
+  <!-- 页面自己的逻辑：绑定按钮 + 渲染，和 pomodoro.js 解耦 -->
+  <script>
+    // 格式化毫秒为 mm:ss
+    function formatMs(ms) {
+      const totalSec = Math.ceil(ms / 1000);
+      const m = String(Math.floor(totalSec / 60)).padStart(2, '0');
+      const s = String(totalSec % 60).padStart(2, '0');
+      return m + ':' + s;
+    }
+
+    // pomodoro.js 里约定的渲染钩子：每次状态/剩余时间变化都会被调用
+    window.renderPomodoro = function (st) {
+      document.getElementById('time').textContent = formatMs(st.remaining);
+      document.getElementById('count').textContent = st.completedCount;
+      // 按状态更新按钮可用性（朴素版，样式交给组长）
+      document.getElementById('btnStart').disabled = (st.status !== 'idle');
+      document.getElementById('btnReset').disabled = (st.status === 'idle');
+    };
+
+    // 按钮绑定：只调用 pomodoro.js 暴露的接口
+    document.getElementById('btnStart').onclick = function () { start(); };
+    document.getElementById('btnPause').onclick = function () {
+      // pause 和 resume 共用一个按钮：有 endTime 在走就暂停，否则继续
+      // 通过 getState().status 判断更稳妥：focusing/shortBreak/longBreak 都视作计时中
+      var st = getState();
+      if (st.status === 'idle') return;
+      // 简单区分：剩余时间还在变化说明在走——直接调 pause，再按一次调 resume
+      // 更简单的办法：用全局标志位
+      if (window._paused) { resume(); window._paused = false; }
+      else { pause(); window._paused = true; }
+    };
+    document.getElementById('btnReset').onclick = function () {
+      window._paused = false;
+      reset();
+      renderPomodoro(getState()); // 重置后 idle 显示 25:00（取配置）
+    };
+
+    // 页面加载时先渲染一次（显示配置里的默认时长，刷新后设置保留就靠这个）
+    (function init() {
+      // 触发一次状态渲染：idle 下 remaining 是 0，所以这里手动算默认时长
+      // 简单做法：从 localStorage 读配置算一次
+      var cfg = {};
+      try { cfg = JSON.parse(localStorage.getItem('pomo.config')) || {}; } catch (e) {}
+      var focusSec = cfg.focusSec || (cfg.focusMin || 25) * 60;
+      document.getElementById('time').textContent = formatMs(focusSec * 1000);
+      renderPomodoro(getState());
+      // 显示当前任务（开发B写入 pomo.currentTask 的场景）
+      var task = getCurrentTask();
+      if (task && task.title) {
+        document.getElementById('taskTitle').textContent = task.title;
+      }
+    })();
+    // 显示当前任务和今日完成数（页面加载时 + 每次状态变化时）
+  function refreshSummary() {
+    var task = getCurrentTask();
+      document.getElementById('currentTaskLabel').textContent =
+        (task && task.title) ? task.title : '未选择任务';
+      document.getElementById('dailyCount').textContent = getDailyCount();
+    }
+  refreshSummary();
+  // 番茄钟每次状态变化时也刷新（挂在已有的渲染钩子上）
+  var _oldRender = window.renderPomodoro;
+  window.renderPomodoro = function (st) {
+    if (_oldRender) _oldRender(st);
+    refreshSummary();
+  };
+    // ===== 便利贴 + 回收箱 =====
+  var memoKeyword = '';
+  document.getElementById('memoSearch').addEventListener('input', function () {
+    memoKeyword = this.value.trim();
+    renderStickies();
+  });
+
+  function renderStickies() {
+    var memos = readMemos();
+    if (memoKeyword) {
+      memos = memos.filter(function (m) { return m.text.indexOf(memoKeyword) !== -1; });
+    }
+    var box = document.getElementById('stickyList');
+    box.innerHTML = '';
+    memos.slice(0, 3).forEach(function (m) {
+      var div = document.createElement('div');
+      div.className = 'sticky-note';
+      div.textContent = m.text + ' ';
+
+      var toTask = document.createElement('button');
+          toTask.textContent = '转任务';
+          toTask.onclick = function () {
+            // 1) 写入日程
+            var tasks = readJSON('schedule.tasks', []);
+            tasks.push({ title: m.text, important: null, urgent: null, done: false });
+            writeJSON('schedule.tasks', tasks);
+            // 2) 从备忘中移除（用户要求：转任务后自动删除原备忘）
+            var all = readJSON('memo.notes', []);
+            all = all.filter(function (x) { return x.id !== m.id; });
+            writeJSON('memo.notes', all);
+            renderStickies();
+            alert('已转成今日任务，原备忘已移除');
+          };
+
+      var del = document.createElement('button');
+      del.textContent = '删除';
+      del.onclick = function () {
+        if (!confirm('确定删除吗？删除后进入回收箱。')) return;
+        var all = readJSON('memo.notes', []);
+        var moved = all.filter(function (x) { return x.id === m.id; });
+        all = all.filter(function (x) { return x.id !== m.id; });
+        writeJSON('memo.notes', all);
+        if (moved.length) {
+          writeJSON('memo.trash', readTrash().concat(moved));
+        }
+        renderStickies();
+        renderTrash();
+      };
+
+      div.appendChild(toTask);
+      div.appendChild(del);
+      box.appendChild(div);
+    });
+
+      // 超过 3 条时显示引导（旧的去备忘录页看）
+    if (memos.length > 3) {
+      var more = document.createElement('div');
+      more.style.marginTop = '10px';
+      more.innerHTML = '还有 ' + (memos.length - 3) + ' 条早期备忘，<a href="pages/memo.html">去备忘录页查看 →</a>';
+      box.appendChild(more);
+    }
+
+  }
+
+  document.getElementById('quickMemo').addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    var text = this.value.trim();
+    if (!text) return;
+    var memos = readMemos();
+    memos.unshift({ id: Date.now() + '_q', text: text, time: Date.now() });
+    writeJSON('memo.notes', memos);
+    this.value = '';
+    renderStickies();
+  });
+
+  function renderTrash() {
+    var trash = readTrash();
+    document.getElementById('trashCount').textContent = trash.length;
+    var ul = document.getElementById('trashList');
+    ul.innerHTML = '';
+    trash.forEach(function (m) {
+      var li = document.createElement('li');
+      li.textContent = m.text + ' ';
+      var back = document.createElement('button');
+      back.textContent = '还原';
+      back.onclick = function () { restoreMemo(m.id); renderTrash(); renderStickies(); };
+      var del = document.createElement('button');
+      del.textContent = '彻底删除';
+      del.onclick = function () {
+        if (!confirm('彻底删除后不可恢复，确定？')) return;
+        deleteForever(m.id); renderTrash();
+      };
+      li.appendChild(back);
+      li.appendChild(del);
+      ul.appendChild(li);
+    });
+  }
+
+  document.getElementById('btnEmpty').onclick = function () {
+    if (confirm('确定清空回收箱？此操作不可恢复。')) {
+      emptyTrash();
+      renderTrash();
+    }
+  };
+
+  renderStickies();
+  renderTrash();
+
+  // ===== 数据管理 =====
+  // 本项目的全部 localStorage key（新增 key 时记得在这里登记）
+  var ALL_KEYS = ['pomo.config', 'pomo.currentTask', 'pomo.daily', 'pomo.history',
+                'schedule.tasks', 'memo.notes', 'memo.trash'];
+
+  function dataMsg(text) {
+    document.getElementById('dataMsg').textContent = text;
+    setTimeout(function () { document.getElementById('dataMsg').textContent = ''; }, 3000);
+  }
+
+  // 导出：把所有 key 打包成一个 JSON 文件下载
+  document.getElementById('btnExport').onclick = function () {
+    var data = {};
+    ALL_KEYS.forEach(function (k) {
+      var v = localStorage.getItem(k);
+      if (v !== null) data[k] = JSON.parse(v);   // 存原始解析值，导入时原样写回
+    });
+    var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'todayfocus-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    dataMsg('已导出JSON，请保存好。');
+  };
+
+  // 导入：选择文件 → 确认 → 覆盖写回 → 刷新页面
+  document.getElementById('btnImport').onclick = function () {
+    document.getElementById('importFile').click();   // 触发隐藏的文件选择框
+  };
+  document.getElementById('importFile').addEventListener('change', function () {
+    var file = this.files[0];
+    if (!file) return;
+    if (!confirm('导入会覆盖当前全部数据，确定继续吗？')) { this.value = ''; return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var data = JSON.parse(reader.result);
+        // 校验：至少要认识里面的 key，防止导入随便一个 JSON 把数据搞坏
+        var known = Object.keys(data).filter(function (k) { return ALL_KEYS.indexOf(k) !== -1; });
+        if (!known.length) { dataMsg('导入失败：文件里没有可识别的数据。'); return; }
+        known.forEach(function (k) { writeJSON(k, data[k]); });
+        dataMsg('导入成功，正在刷新…');
+        setTimeout(function () { location.reload(); }, 800);
+      } catch (e) {
+        dataMsg('导入失败：文件不是有效的 JSON。');
+      }
+    };
+    reader.readAsText(file);
+    this.value = '';   // 重置，允许重复导入同一个文件
+  });
+
+  // 清空：双重确认后全清并刷新
+  document.getElementById('btnWipe').onclick = function () {
+    if (!confirm('确定清空全部数据吗？建议先导出备份。')) return;
+    if (!confirm('再确认一次：清空后不可恢复，确定？')) return;
+    localStorage.clear();
+    location.reload();
+  };
+
+  // ===== 专注热力图（近 15 周，纯 div 网格，无第三方库）=====
+  function renderHeatmap() {
+    var box = document.getElementById('heatmap');
+    box.innerHTML = '';
+    var hist = readJSON('pomo.history', []);
+    var byDate = {};
+    hist.forEach(function (h) { byDate[h.date] = h.count; });
+
+    var DAYS = 15 * 7;                       // 15 周 × 7 天
+    var today = new Date();
+    for (var i = DAYS - 1; i >= 0; i--) {
+      var d = new Date(today.getTime() - i * 86400000);
+      var iso = d.toISOString().slice(0, 10);
+      var count = byDate[iso] || 0;
+      var cell = document.createElement('div');
+      cell.style.width = '12px';
+      cell.style.height = '12px';
+      cell.title = iso + '：' + count + ' 个番茄';
+      // 颜色深浅按数量分 4 档（番茄红，美化阶段再调）
+      var alpha = count === 0 ? 0.08 : Math.min(0.25 + count * 0.15, 1);
+      cell.style.background = 'rgba(225, 60, 57, ' + alpha + ')';
+      box.appendChild(cell);
+    }
+  }
+  renderHeatmap();
+
+  // 把热力图画到 canvas 再导出 PNG（纯 JS，无库）
+  document.getElementById('btnHeatPng').onclick = function () {
+    var hist = readJSON('pomo.history', []);
+    var byDate = {};
+    hist.forEach(function (h) { byDate[h.date] = h.count; });
+
+    var DAYS = 15 * 7, today = new Date();
+    var cellSize = 14, gap = 2, pad = 10;
+    var cols = Math.ceil(DAYS / 7);
+    var canvas = document.createElement('canvas');
+    canvas.width = pad * 2 + cols * (cellSize + gap);
+    canvas.height = pad * 2 + 7 * (cellSize + gap);
+    var ctx = canvas.getContext('2d');
+
+    for (var i = 0; i < DAYS; i++) {
+      var d = new Date(today.getTime() - (DAYS - 1 - i) * 86400000);
+      var count = byDate[d.toISOString().slice(0, 10)] || 0;
+      var col = Math.floor(i / 7), row = i % 7;
+      ctx.fillStyle = count === 0
+        ? '#eee'
+        : 'rgba(225, 60, 57, ' + Math.min(0.25 + count * 0.15, 1) + ')';
+      ctx.fillRect(pad + col * (cellSize + gap), pad + row * (cellSize + gap), cellSize, cellSize);
+    }
+
+    var a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = 'todayfocus-heatmap.png';
+    a.click();
+  };
+
+  </script>
+</body>
+</html>

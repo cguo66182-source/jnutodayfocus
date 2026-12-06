@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>备忘录</title>
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body class="page-memo">
+  <!-- 全站统一导航：三个功能页互相可达，且都能回首页 -->
+  <nav>
+    <a href="../index.html">🍅 番茄钟</a> 
+    <a href="schedule.html">📅 日程</a> 
+    <a href="memo.html">📝 备忘录</a>
+  </nav>
+  <h1>备忘录</h1>
+  <textarea id="memoInput" rows="3" placeholder="随手记点什么，回车添加"></textarea><br>
+  <button id="btnAdd">添加</button>
+  <ul id="memoList"></ul>
+
+  <script src="../js/storage.js"></script>
+  <script>
+    // 与首页同源：读 memo.notes（含 7 天自动归档）
+    let memos = readMemos();
+
+    function render() {
+      const ul = document.getElementById('memoList');
+      ul.innerHTML = '';
+      memos.forEach(function (m) {
+        const li = document.createElement('li');
+        li.className = 'sticky-note';          // 与首页同款便签样式
+        const text = document.createElement('span');
+        text.textContent = m.text + ' ';
+        const time = document.createElement('small');
+        time.textContent = '（' + new Date(m.time).toLocaleString() + '）';
+        time.style.color = '#999';
+        const del = document.createElement('button');
+        del.textContent = '删除';
+        del.onclick = function () {
+          var trash = readJSON('memo.trash', []);
+          writeJSON('memo.trash', trash.concat([m]));
+          memos = memos.filter(function (x) { return x.id !== m.id; });
+          writeJSON('memo.notes', memos);
+          render();
+        };
+        li.appendChild(text); li.appendChild(time); li.appendChild(del);
+        ul.appendChild(li);
+      });
+    }
+
+    function addMemo() {
+      const input = document.getElementById('memoInput');
+      const text = input.value.trim();
+      if (!text) return;
+      memos.unshift({ id: Date.now() + '_m', text: text, time: Date.now() });
+      writeJSON('memo.notes', memos);
+      input.value = '';
+      render();
+    }
+    document.getElementById('btnAdd').onclick = addMemo;
+    document.getElementById('memoInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') addMemo();      // 回车保存
+    });
+
+    render();
+  </script>
+</body>
+</html>
